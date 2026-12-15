@@ -67,6 +67,21 @@ class ResultWindow(QMainWindow):
         # (name, shortcut, icon, desc, func)
         ACTIONS = [
             ("actionDetails", "Ctrl+I", "", tr("Details"), self.detailsTriggered),
+            ("actionCompare", "Ctrl+E", "", tr("Comparar versiones lado a lado…"), self.compareTriggered),
+            (
+                "actionQuarantineMarked",
+                "Ctrl+Shift+D",
+                "",
+                tr("Mandar marcados a cuarentena…"),
+                self.quarantineMarkedTriggered,
+            ),
+            (
+                "actionSuggestRefs",
+                "",
+                "",
+                tr("Usar la versión sugerida como referencia"),
+                self.suggestRefsTriggered,
+            ),
             ("actionActions", "", "", tr("Actions"), self.actionsTriggered),
             (
                 "actionPowerMarker",
@@ -262,6 +277,12 @@ class ResultWindow(QMainWindow):
         self.menuMark.addAction(self.actionMarkSelected)
 
         self.menuView.addAction(self.actionDetails)
+        if self.app.model.app_mode == AppMode.PICTURE:
+            self.menuView.addAction(self.actionCompare)
+            self.menuActions.addSeparator()
+            self.menuActions.addAction(self.actionCompare)
+            self.menuActions.addAction(self.actionSuggestRefs)
+            self.menuActions.addAction(self.actionQuarantineMarked)
         self.menuView.addSeparator()
         self.menuView.addAction(self.actionPowerMarker)
         self.menuView.addAction(self.actionDelta)
@@ -414,6 +435,15 @@ class ResultWindow(QMainWindow):
 
     def detailsTriggered(self):
         self.app.show_details()
+
+    def compareTriggered(self):
+        self.app.show_compare()
+
+    def quarantineMarkedTriggered(self):
+        self.app.quarantine_marked()
+
+    def suggestRefsTriggered(self):
+        self.app.use_suggested_refs()
 
     def markAllTriggered(self):
         self.app.model.mark_all()

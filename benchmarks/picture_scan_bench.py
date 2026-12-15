@@ -59,6 +59,8 @@ def main():
     parser.add_argument("--label", required=True)
     parser.add_argument("--workers", type=int, default=None)
     parser.add_argument("--threshold", type=int, default=95)
+    parser.add_argument("--keep-cache", action="store_true", help="reuse the cache (time the warm path)")
+    parser.add_argument("--pairs-out", help="write matched pairs (path, path, %%) to this TSV file")
     args = parser.parse_args()
 
     sys.path.insert(0, args.code)
@@ -78,7 +80,7 @@ def main():
         f = File(Path(p))
         f.is_ref = False
         pictures.append(f)
-    if os.path.exists(args.cache):
+    if os.path.exists(args.cache) and not args.keep_cache:
         os.remove(args.cache)
     fast = "workers" in inspect.signature(matchblock.prepare_pictures).parameters
     kwargs = {"workers": args.workers} if fast else {}
@@ -93,6 +95,11 @@ def main():
     t2, c2 = time.time(), cpu_seconds()
     sampler.stop = True
 
+    if args.pairs_out:
+        with open(args.pairs_out, "w", encoding="utf-8") as fp:
+            for m in matches:
+                a, b = sorted([str(m.first.path), str(m.second.path)])
+                fp.write(f"{a}\t{b}\t{m.percentage}\n")
     exts = {}
     for p in handled:
         e = os.path.splitext(p)[1].lower()

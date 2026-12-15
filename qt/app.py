@@ -268,6 +268,28 @@ class DupeGuru(QObject):
     def invokeCustomCommand(self):
         self.model.invoke_custom_command()
 
+    # --- Picture mode: compare, keep suggestion, quarantine (qt/pe/compare_dialog.py)
+    def show_compare(self):
+        from qt.pe.compare_dialog import CompareDialog
+
+        if getattr(self, "compare_dialog", None) is None:
+            self.compare_dialog = CompareDialog(self.resultWindow, self)
+        self.compare_dialog.show_for_selection()
+
+    def quarantine_marked(self):
+        from qt.pe.compare_dialog import confirm_and_quarantine
+
+        marked = [d for d in self.model.results.dupes if self.model.results.is_marked(d)]
+        if not marked:
+            QMessageBox.information(self.resultWindow, "Cuarentena", "No hay archivos marcados.")
+            return
+        confirm_and_quarantine(self.resultWindow, self.model, marked)
+
+    def use_suggested_refs(self):
+        from qt.pe.compare_dialog import use_suggested_refs
+
+        use_suggested_refs(self.resultWindow, self.model)
+
     def show_details(self):
         if self.details_dialog is not None:
             if not self.details_dialog.isVisible():
