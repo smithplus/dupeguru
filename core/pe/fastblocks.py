@@ -24,6 +24,11 @@ import io
 import logging
 import os
 
+import warnings
+
+# Pillow warns about odd but readable files (palette transparency, truncated EXIF): not useful here.
+warnings.filterwarnings("ignore", category=UserWarning, module=r"PIL\..*")
+
 try:
     import numpy as np
     from PIL import Image, ImageFile

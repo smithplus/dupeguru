@@ -172,3 +172,18 @@ def test_cli_writes_dupeguru_csv(pictures, tmp_path):
     names = {r[1] for r in rows[1:]}
     assert "original.jpg" in names and "quarantined.jpg" not in names
     assert all(r[0].isdigit() for r in rows[1:])
+
+
+def test_unreadable_raw_doesnt_stop_the_scan(pictures, tmp_path):
+    # A ".nef" that isn't a RAW makes LibRaw raise its own error type, in the worker and in the
+    # sequential fallback.
+    (pictures / "fake.nef").write_bytes(b"not a raw file at all" * 100)
+    (pictures / "._original.jpg").write_bytes(b"\x00\x05\x16\x07AppleDouble")
+    for workers in (1, 2):
+        prepared = matchblock.prepare_pictures(
+            load(pictures), str(tmp_path / f"c{workers}.db"), True, False, workers=workers
+        )
+        names = {p.name for p in prepared}
+        assert "fake.nef" not in names and "original.jpg" in names
+    out = tmp_path / "out.csv"
+    assert cli_main([str(pictures), "-o", str(out), "--cache", str(tmp_path / "cli.db"), "--workers", "2"]) == 0

@@ -177,8 +177,6 @@ def prepare_pictures(
                 blocks = _analyze_sequentially(picture, match_rotated)
                 cache[picture.unicode_path] = blocks
                 prepared.append(picture)
-            except (OSError, ValueError) as e:
-                logging.warning(str(e))
             except MemoryError:
                 logging.warning(
                     "Ran out of memory while reading %s of size %d",
@@ -187,6 +185,10 @@ def prepare_pictures(
                 )
                 if picture.size < 10 * 1024 * 1024:  # We're really running out of memory
                     raise
+            except Exception as e:
+                # Unreadable or not really a picture (decoders raise all kinds of errors, e.g.
+                # LibRaw on a ".nef" that isn't a RAW file): skip it, never stop the whole scan.
+                logging.warning("Couldn't analyze %s: %s", picture.unicode_path, e)
             done += 1
             j.set_progress(done, desc_format % (done, total))
     except MemoryError:

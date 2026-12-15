@@ -128,7 +128,8 @@ def main(argv=None):
 
     t0 = time.time()
     files = directories.get_files(fileclasses=[CliPhoto])
-    files = [f for f in files if f.size > 0]
+    # "._name" files are macOS metadata (AppleDouble) on exFAT/FAT disks, not pictures.
+    files = [f for f in files if f.size > 0 and not f.name.startswith("._")]
     print(f"{len(files)} pictures found", file=sys.stderr)
 
     scanner = ScannerPE()
