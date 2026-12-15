@@ -187,3 +187,24 @@ def test_unreadable_raw_doesnt_stop_the_scan(pictures, tmp_path):
         assert "fake.nef" not in names and "original.jpg" in names
     out = tmp_path / "out.csv"
     assert cli_main([str(pictures), "-o", str(out), "--cache", str(tmp_path / "cli.db"), "--workers", "2"]) == 0
+
+
+def test_cli_100_percent_only_for_identical_files(tmp_path):
+    def scan(name, second_bytes):
+        folder = tmp_path / name
+        folder.mkdir()
+        make_picture(7).save(folder / "a.png")
+        (folder / "b.png").write_bytes(second_bytes(folder / "a.png"))
+        out = tmp_path / f"{name}.csv"
+        cli_main([str(folder), "-o", str(out), "--cache", str(tmp_path / "c.db"), "--workers", "1"])
+        return {r["Match %"] for r in csv.DictReader(open(out, encoding="utf-8"))}
+
+    def same_pixels_other_bytes(path):
+        import io
+
+        buf = io.BytesIO()
+        Image.open(path).save(buf, "PNG", compress_level=1)
+        return buf.getvalue()
+
+    assert scan("identical", lambda p: p.read_bytes()) == {"100"}
+    assert scan("recompressed", same_pixels_other_bytes) == {"99"}

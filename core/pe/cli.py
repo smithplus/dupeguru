@@ -23,6 +23,7 @@ from pathlib import Path
 from hscommon.jobprogress.job import Job
 from hscommon.util import format_size
 
+from core import fs
 from core.directories import Directories, DirectoryState
 from core.pe import fastblocks
 from core.pe.photo import Photo
@@ -98,6 +99,8 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(message)s")
     os.makedirs(os.path.dirname(os.path.abspath(args.cache)), exist_ok=True)
     CliPhoto.draft = not args.slow
+    # Hash cache: 100% matches are checked byte by byte (else shown as 99%), like in the app.
+    fs.filesdb.connect(os.path.join(os.path.dirname(os.path.abspath(args.cache)), "hash_cache.db"))
 
     directories = Directories()
     for folder in args.folders:
@@ -145,6 +148,7 @@ def main(argv=None):
     elapsed = time.time() - t0
     print(file=sys.stderr)
 
+    fs.filesdb.close()
     with open(args.output, "w", newline="", encoding="utf-8") as fp:
         writer = csv.writer(fp)
         writer.writerow(COLUMNS)
