@@ -49,7 +49,9 @@ def setup_signals():
 def main():
     app = QApplication(sys.argv)
     app.setDesktopFileName("dupeguru")
-    QCoreApplication.setOrganizationName("Hardcoded Software")
+    # Fork build: its own settings and caches, so it can live next to the official dupeGuru
+    # (whose 4.3.x picture cache uses another schema).
+    QCoreApplication.setOrganizationName("dupeGuru Rapido")
     QCoreApplication.setApplicationName(__appname__)
     QCoreApplication.setApplicationVersion(__version__)
     setup_qt_logging()
@@ -86,4 +88,14 @@ def main():
 
 
 if __name__ == "__main__":
+    # In the packaged app, worker processes (picture analysis and matching) start this same
+    # executable: hand them over to multiprocessing before any Qt setup.
+    import multiprocessing
+
+    multiprocessing.freeze_support()
+    if len(sys.argv) > 1 and sys.argv[1] == "scan-pictures":
+        # Command line picture scan with CSV export, see core/pe/cli.py
+        from core.pe.cli import main as cli_main
+
+        sys.exit(cli_main(sys.argv[2:]))
     sys.exit(main())

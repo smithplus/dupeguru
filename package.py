@@ -206,13 +206,15 @@ def package_macos():
 
     PyInstaller.__main__.run(
         [
-            "--name=dupeguru",
+            "--name=dupeGuru Rapido",
             "--windowed",
             "--noconfirm",
             "--icon=images/dupeguru.icns",
-            "--osx-bundle-identifier=com.hardcoded-software.dupeguru",
+            "--osx-bundle-identifier=com.smithplus.dupeguru-rapido",
             "--add-data={0}:locale".format(LOCALE_DIR),
             "--add-data={0}:help".format(HELP_DIR),
+            "--collect-all=rawpy",
+            "--hidden-import=core.pe.fastblocks",
             "{0}".format(ENTRY_SCRIPT),
         ]
     )
