@@ -23,6 +23,16 @@ class PreferencesDialog(PreferencesDialogBase):
         self.widgetsVLayout.addWidget(self.matchScaledBox)
         self._setupAddCheckbox("matchRotatedBox", tr("Match pictures of different rotations"))
         self.widgetsVLayout.addWidget(self.matchRotatedBox)
+        self._setupAddCheckbox(
+            "fastPictureDecodeBox", tr("Fast analysis: all CPU cores, reduced JPEG decoding, RAW previews")
+        )
+        self.fastPictureDecodeBox.setToolTip(
+            tr(
+                "Analyzes pictures in parallel, decodes JPEGs at reduced size and reads the JPEG preview \
+embedded in RAW files (NEF, CR2, CR3, ...). Uses its own picture cache."
+            )
+        )
+        self.widgetsVLayout.addWidget(self.fastPictureDecodeBox)
         self._setupAddCheckbox("mixFileKindBox", tr("Can mix file kind"))
         self.widgetsVLayout.addWidget(self.mixFileKindBox)
         self._setupAddCheckbox("useRegexpBox", tr("Use regular expressions when filtering"))
@@ -60,6 +70,7 @@ show scrollbars to span the view around"
     def _load(self, prefs, setchecked, section):
         setchecked(self.matchScaledBox, prefs.match_scaled)
         setchecked(self.matchRotatedBox, prefs.match_rotated)
+        setchecked(self.fastPictureDecodeBox, prefs.fast_picture_decode)
 
         # Update UI state based on selected scan type
         scan_type = prefs.get_scan_type(AppMode.PICTURE)
@@ -71,5 +82,6 @@ show scrollbars to span the view around"
     def _save(self, prefs, ischecked):
         prefs.match_scaled = ischecked(self.matchScaledBox)
         prefs.match_rotated = ischecked(self.matchRotatedBox)
+        prefs.fast_picture_decode = ischecked(self.fastPictureDecodeBox)
         prefs.details_dialog_override_theme_icons = ischecked(self.details_dialog_override_theme_icons)
         prefs.details_dialog_viewers_show_scrollbars = ischecked(self.details_dialog_viewers_show_scrollbars)

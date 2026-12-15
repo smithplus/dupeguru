@@ -1,5 +1,8 @@
 distro>=1.8.0,<2.0.0
 mutagen>=1.46.0,<2.0.0
+numpy>=1.24
+Pillow>=10.0
+rawpy>=0.19
 polib>=1.1.0,<2.0.0
 PyQt5 >=5.15.0,<6.0; sys_platform != 'linux'
 pywin32>=304; sys_platform == 'win32'

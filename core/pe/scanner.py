@@ -15,6 +15,10 @@ class ScannerPE(Scanner):
     cache_path = None
     match_scaled = False
     match_rotated = False
+    # Number of processes analyzing pictures (None: one per CPU core)
+    picture_workers = None
+    # Decode JPEGs at reduced size and use RAW embedded previews (see core.pe.fastblocks)
+    fast_picture_decode = True
 
     @staticmethod
     def get_scan_options():
@@ -32,6 +36,8 @@ class ScannerPE(Scanner):
                 match_scaled=self.match_scaled,
                 match_rotated=self.match_rotated,
                 j=j,
+                workers=self.picture_workers,
+                fast_decode=self.fast_picture_decode,
             )
         elif self.scan_type == ScanType.EXIFTIMESTAMP:
             return matchexif.getmatches(files, self.match_scaled, j)

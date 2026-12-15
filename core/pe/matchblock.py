@@ -17,6 +17,7 @@ from hscommon.jobprogress import job
 from core.engine import Match
 from core.pe.block import avgdiff, DifferentBlockCountError, NoBlocksError
 from core.pe.cache_sqlite import SqliteCache
+from core.pe import fastblocks
 
 # OPTIMIZATION NOTES:
 # The bottleneck of the matching phase is CPU, which is why we use multiprocessing. However, another
@@ -54,7 +55,51 @@ def get_cache(cache_path, readonly=False):
     return SqliteCache(cache_path, readonly=readonly)
 
 
-def prepare_pictures(pictures, cache_path, with_dimensions, match_rotated, j=job.nulljob):
+def _analyze_sequentially(picture, match_rotated):
+    """Original (Qt based, single process) way of computing blocks for ``picture``."""
+    if match_rotated:
+        return [picture.get_blocks(BLOCK_COUNT_PER_SIDE, orientation) for orientation in range(1, 9)]
+    blocks = [[]] * 8
+    blocks[max(picture.get_orientation() - 1, 0)] = picture.get_blocks(BLOCK_COUNT_PER_SIDE)
+    return blocks
+
+
+def get_worker_count(workers=None):
+    if workers:
+        return max(int(workers), 1)
+    try:
+        return max(multiprocessing.cpu_count(), 1)
+    except Exception:
+        return 1
+
+
+def _apply_worker_result(picture, result):
+    """Store what a worker learned about ``picture`` so the main process doesn't re-read it."""
+    orientation = result.get("orientation") or 0
+    try:
+        picture._cached_orientation = orientation
+    except AttributeError:
+        pass
+    dimensions = result.get("dimensions")
+    if dimensions and dimensions[0] and dimensions[1]:
+        if orientation in {5, 6, 7, 8}:
+            dimensions = (dimensions[1], dimensions[0])
+        try:
+            picture.dimensions = tuple(dimensions)
+        except AttributeError:
+            pass
+
+
+def prepare_pictures(
+    pictures, cache_path, with_dimensions, match_rotated, j=job.nulljob, workers=None, fast_decode=True
+):
+    """Make sure every picture in ``pictures`` has its blocks in the cache.
+
+    Blocks of pictures that aren't cached yet are computed in parallel by ``workers`` processes
+    (all CPU cores by default) with :mod:`core.pe.fastblocks`. Only the main process writes in the
+    cache. Pictures the fast path can't read fall back to the original Qt code, one by one.
+    Returns the pictures for which there was no error getting blocks.
+    """
     # The MemoryError handlers in there use logging without first caring about whether or not
     # there is enough memory left to carry on the operation because it is assumed that the
     # MemoryError happens when trying to read an image file, which is freed from memory by the
@@ -62,29 +107,75 @@ def prepare_pictures(pictures, cache_path, with_dimensions, match_rotated, j=job
     cache = get_cache(cache_path)
     cache.purge_outdated()
     prepared = []  # only pictures for which there was no error getting blocks
+    todo = []
+    for picture in pictures:
+        if not picture.path:
+            # XXX Find the root cause of this. I've received reports of crashes where we had
+            # "Analyzing picture at " (without a path) in the debug log. It was an iPhoto scan.
+            logging.warning("We have a picture with a null path here")
+            continue
+        try:
+            if picture.unicode_path not in cache or (
+                match_rotated and any(block == [] for block in cache[picture.unicode_path])
+            ):
+                todo.append(picture)
+            else:
+                prepared.append(picture)
+        except (OSError, KeyError):
+            todo.append(picture)
+    total = len(prepared) + len(todo)
+    done = len(prepared)
+    desc_format = tr("Analyzed %d/%d pictures")
+    j.start_job(total, desc_format % (done, total))
+    j.set_progress(done, desc_format % (done, total))
+    if with_dimensions:
+        # Pictures that are already cached still need their dimensions for matching.
+        for picture in prepared:
+            picture.dimensions  # pre-read dimensions
+
+    worker_count = get_worker_count(workers)
+    use_pool = fastblocks.AVAILABLE and fast_decode and worker_count > 1 and len(todo) > 1
+    fallback = []
+    pending = []
+
+    def flush():
+        cache.set_many(pending)
+        pending.clear()
+
     try:
-        for picture in j.iter_with_progress(pictures, tr("Analyzed %d/%d pictures")):
-            if not picture.path:
-                # XXX Find the root cause of this. I've received reports of crashes where we had
-                # "Analyzing picture at " (without a path) in the debug log. It was an iPhoto scan.
-                # For now, I'm simply working around the crash by ignoring those, but it would be
-                # interesting to know exactly why this happens. I'm suspecting a malformed
-                # entry in iPhoto library.
-                logging.warning("We have a picture with a null path here")
-                continue
-            logging.debug("Analyzing picture at %s", picture.unicode_path)
-            if with_dimensions:
-                picture.dimensions  # pre-read dimensions
+        if use_pool:
+            by_path = {p.unicode_path: p for p in todo}
+            args = [(p.unicode_path, BLOCK_COUNT_PER_SIDE, match_rotated, True) for p in todo]
+            ctx = multiprocessing.get_context("spawn")
+            pool = ctx.Pool(worker_count)
             try:
-                if picture.unicode_path not in cache or (
-                    match_rotated and any(block == [] for block in cache[picture.unicode_path])
-                ):
-                    if match_rotated:
-                        blocks = [picture.get_blocks(BLOCK_COUNT_PER_SIDE, orientation) for orientation in range(1, 9)]
+                for path, result, error in pool.imap_unordered(fastblocks.worker, args, chunksize=2):
+                    picture = by_path[path]
+                    if error is None:
+                        _apply_worker_result(picture, result)
+                        pending.append((path, result["blocks"], result["mtime"]))
+                        prepared.append(picture)
+                        if len(pending) >= 200:
+                            flush()
                     else:
-                        blocks = [[]] * 8
-                        blocks[max(picture.get_orientation() - 1, 0)] = picture.get_blocks(BLOCK_COUNT_PER_SIDE)
-                    cache[picture.unicode_path] = blocks
+                        logging.info("Fast analysis failed for %s (%s), using the slow path", path, error)
+                        fallback.append(picture)
+                        continue
+                    done += 1
+                    j.set_progress(done, desc_format % (done, total))
+            finally:
+                pool.terminate()
+                pool.join()
+            flush()
+        else:
+            fallback = todo
+        for picture in fallback:
+            logging.debug("Analyzing picture at %s", picture.unicode_path)
+            try:
+                if with_dimensions:
+                    picture.dimensions  # pre-read dimensions
+                blocks = _analyze_sequentially(picture, match_rotated)
+                cache[picture.unicode_path] = blocks
                 prepared.append(picture)
             except (OSError, ValueError) as e:
                 logging.warning(str(e))
@@ -96,9 +187,14 @@ def prepare_pictures(pictures, cache_path, with_dimensions, match_rotated, j=job
                 )
                 if picture.size < 10 * 1024 * 1024:  # We're really running out of memory
                     raise
+            done += 1
+            j.set_progress(done, desc_format % (done, total))
     except MemoryError:
         logging.warning("Ran out of memory while preparing pictures")
-    cache.close()
+    finally:
+        flush()
+        cache.close()
+    j.set_progress(total, desc_format % (total, total))
     return prepared
 
 
@@ -124,10 +220,24 @@ def get_match(first, second, percentage):
     return Match(first, second, percentage)
 
 
+def pick_blocks(blocks_by_orientation, orientation_index):
+    """Blocks to use for a picture when rotations aren't matched.
+
+    When only one orientation was computed (the usual case), it's the right one. When all 8 were
+    computed (cache filled by a "match rotated" scan), use the picture's own orientation.
+    """
+    filled = [i for i, blocks in enumerate(blocks_by_orientation) if blocks]
+    if len(filled) == 1:
+        return blocks_by_orientation[filled[0]]
+    if orientation_index is None:
+        orientation_index = 0
+    return blocks_by_orientation[orientation_index]
+
+
 def async_compare(ref_ids, other_ids, dbname, threshold, picinfo, match_rotated=False):
     # The list of ids in ref_ids have to be compared to the list of ids in other_ids. other_ids
     # can be None. In this case, ref_ids has to be compared with itself
-    # picinfo is a dictionary {pic_id: (dimensions, is_ref)}
+    # picinfo is a dictionary {pic_id: (dimensions, is_ref, orientation_index)}
     cache = get_cache(dbname, readonly=True)
     limit = 100 - threshold
     ref_pairs = list(cache.get_multiple(ref_ids))  # (rowid, [b, b2, ..., b8])
@@ -138,8 +248,8 @@ def async_compare(ref_ids, other_ids, dbname, threshold, picinfo, match_rotated=
         comparisons_to_do = list(combinations(ref_pairs, 2))
     results = []
     for (ref_id, ref_blocks), (other_id, other_blocks) in comparisons_to_do:
-        ref_dimensions, ref_is_ref = picinfo[ref_id]
-        other_dimensions, other_is_ref = picinfo[other_id]
+        ref_dimensions, ref_is_ref, ref_orientation = picinfo[ref_id]
+        other_dimensions, other_is_ref, other_orientation = picinfo[other_id]
         if ref_is_ref and other_is_ref:
             continue
         if ref_dimensions != other_dimensions:
@@ -150,13 +260,22 @@ def async_compare(ref_ids, other_ids, dbname, threshold, picinfo, match_rotated=
             else:
                 continue
 
-        orientation_range = 1
         if match_rotated:
-            orientation_range = 8
+            # Every orientation of ref against the stored (unrotated) pixels of other.
+            candidates = [(ref_blocks[i], other_blocks[0]) for i in range(8)]
+        else:
+            # Without rotation matching, only the blocks for each picture's own orientation are
+            # computed, and they're stored at index orientation - 1. Compare those, upright.
+            candidates = [
+                (
+                    pick_blocks(ref_blocks, ref_orientation),
+                    pick_blocks(other_blocks, other_orientation),
+                )
+            ]
 
-        for orientation_ref in range(orientation_range):
+        for first, second in candidates:
             try:
-                diff = avgdiff(ref_blocks[orientation_ref], other_blocks[0], limit, MIN_ITERATIONS)
+                diff = avgdiff(first, second, limit, MIN_ITERATIONS)
                 percentage = 100 - diff
             except (DifferentBlockCountError, NoBlocksError):
                 percentage = 0
@@ -168,12 +287,35 @@ def async_compare(ref_ids, other_ids, dbname, threshold, picinfo, match_rotated=
     return results
 
 
-def getmatches(pictures, cache_path, threshold, match_scaled=False, match_rotated=False, j=job.nulljob):
+def getmatches(
+    pictures,
+    cache_path,
+    threshold,
+    match_scaled=False,
+    match_rotated=False,
+    j=job.nulljob,
+    workers=None,
+    fast_decode=True,
+):
+    orientations = {}
+
+    def get_orientation_index(p):
+        # Only needed when a cache entry has blocks for all 8 orientations (see pick_blocks). We
+        # don't know that here, so we use what's cheap: the orientation found while analyzing, or
+        # None, in which case async_compare falls back on the only computed orientation.
+        orientation = getattr(p, "_cached_orientation", None)
+        if orientation is None:
+            return None
+        return max(orientation - 1, 0)
+
     def get_picinfo(p):
+        if p.cache_id not in orientations:
+            orientations[p.cache_id] = None if match_rotated else get_orientation_index(p)
+        orientation_index = orientations[p.cache_id]
         if match_scaled:
-            return ((None, None), p.is_ref)
+            return ((None, None), p.is_ref, orientation_index)
         else:
-            return (p.dimensions, p.is_ref)
+            return (p.dimensions, p.is_ref, orientation_index)
 
     def collect_results(collect_all=False):
         # collect results and wait until the queue is small enough to accomodate a new results.
@@ -193,7 +335,9 @@ def getmatches(pictures, cache_path, threshold, match_scaled=False, match_rotate
         j.set_progress(comparison_count, progress_msg)
 
     j = j.start_subjob([3, 7])
-    pictures = prepare_pictures(pictures, cache_path, not match_scaled, match_rotated, j=j)
+    pictures = prepare_pictures(
+        pictures, cache_path, not match_scaled, match_rotated, j=j, workers=workers, fast_decode=fast_decode
+    )
     j = j.start_subjob([9, 1], tr("Preparing for matching"))
     cache = get_cache(cache_path)
     id2picture = {}

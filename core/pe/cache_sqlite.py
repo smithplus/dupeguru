@@ -99,6 +99,33 @@ class SqliteCache:
         except sqlite.DatabaseError as e:
             logging.warning("DatabaseError while setting value for key %r: %s", path_str, str(e))
 
+    def set_many(self, items):
+        """Store many ``(path_str, blocks, mtime)`` entries in a single transaction.
+
+        Much faster than repeated ``__setitem__`` calls because sqlite only syncs to disk once.
+        ``mtime`` is given by the caller (usually computed by a worker process) to avoid another
+        ``stat()`` on slow drives.
+        """
+        rows = [([colors_to_bytes(block) for block in blocks], mtime, path_str) for path_str, blocks, mtime in items]
+        if not rows:
+            return
+        try:
+            self.con.execute("BEGIN")
+            for blocks, mtime, path_str in rows:
+                self.con.execute("delete from pictures where path = ?", [path_str])
+                self.con.execute(
+                    "insert into pictures(blocks,blocks2,blocks3,blocks4,blocks5,blocks6,blocks7,blocks8,"
+                    "mtime_ns,path) values(?,?,?,?,?,?,?,?,?,?)",
+                    blocks + [mtime, path_str],
+                )
+            self.con.execute("COMMIT")
+        except sqlite.DatabaseError as e:
+            logging.warning("DatabaseError while storing %d pictures in cache: %s", len(rows), str(e))
+            try:
+                self.con.execute("ROLLBACK")
+            except sqlite.DatabaseError:
+                pass
+
     def _create_con(self, second_try=False):
         try:
             self.con = sqlite.connect(self.dbname, isolation_level=None)

@@ -182,7 +182,12 @@ class DupeGuru(Broadcaster):
         self.view.create_results_window()
 
     def _get_picture_cache_path(self):
-        cache_name = "cached_pictures.db"
+        # Blocks computed by the fast decoder (core.pe.fastblocks) are slightly different from the
+        # ones computed by Qt from the full picture, so each way has its own cache file.
+        if self.options.get("fast_picture_decode", True):
+            cache_name = "cached_pictures_fast.db"
+        else:
+            cache_name = "cached_pictures.db"
         return op.join(self.appdata, cache_name)
 
     def _get_dupe_sort_key(self, dupe, get_group, key, delta):

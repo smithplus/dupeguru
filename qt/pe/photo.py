@@ -9,12 +9,35 @@ import logging
 from PyQt5.QtGui import QImage, QImageReader, QTransform
 
 from core.pe.photo import Photo as PhotoBase
+from core.pe import fastblocks
 
 from qt.pe.block import getblocks
 
 
 class File(PhotoBase):
+    # RAW and PSD files are read with core.pe.fastblocks (embedded preview, Pillow)
+    HANDLED_EXTS = PhotoBase.HANDLED_EXTS | fastblocks.extra_handled_exts()
+
+    def _is_extra_format(self):
+        return fastblocks.get_ext(str(self.path)) in fastblocks.extra_handled_exts()
+
+    def get_orientation(self):
+        if self._is_extra_format() and not hasattr(self, "_cached_orientation"):
+            try:
+                orientation, _ = fastblocks.read_header(str(self.path))
+                self._cached_orientation = orientation
+            except Exception:
+                self._cached_orientation = 0
+        return super().get_orientation()
+
     def _plat_get_dimensions(self):
+        if self._is_extra_format():
+            try:
+                _, dimensions = fastblocks.read_header(str(self.path))
+                return tuple(dimensions)
+            except Exception:
+                logging.warning("Could not read image '%s'", str(self.path))
+                return (0, 0)
         try:
             ir = QImageReader(str(self.path))
             size = ir.size()
@@ -27,6 +50,9 @@ class File(PhotoBase):
             return (0, 0)
 
     def _plat_get_blocks(self, block_count_per_side, orientation):
+        if self._is_extra_format():
+            image, _, _ = fastblocks.open_picture(str(self.path), draft=False)
+            return fastblocks.blocks_from_image(image, block_count_per_side, orientation)
         image = QImage(str(self.path))
         image = image.convertToFormat(QImage.Format_RGB888)
         if not isinstance(orientation, int):
